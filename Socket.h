@@ -1,0 +1,26 @@
+#pragma once
+
+#include <unistd.h>
+
+class Socket
+{
+public:
+	explicit Socket(int fd) : fd_(fd) {}
+
+	~Socket()
+	{
+		if (fd_ != -1)
+			close(fd_);
+	}
+
+	Socket(const Socket&) = delete;
+	Socket& operator=(const Socket&) = delete;
+
+	int get() const
+	{
+		return fd_;
+	}
+
+private:
+	int fd_;
+};
