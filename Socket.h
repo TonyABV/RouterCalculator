@@ -17,6 +17,12 @@ public:
 	Socket& operator=(const Socket&) = delete;
 
 	Socket(Socket&& otherSocket) : fd_(otherSocket.fd_) { otherSocket.fd_ = -1; }
+	Socket& operator=(Socket&& otherSocket)
+	{
+		fd_ = otherSocket.fd_;
+		otherSocket.fd_ = -1;
+		return *this;
+	}
 
 	int get() const
 	{

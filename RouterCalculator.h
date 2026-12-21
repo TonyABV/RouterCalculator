@@ -1,6 +1,7 @@
 ﻿
 #pragma once
 
+#include <atomic>
 #include <iostream>
 #include <sstream>
 #include <string>

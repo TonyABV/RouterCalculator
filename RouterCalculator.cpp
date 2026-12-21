@@ -5,6 +5,9 @@
 
 using namespace std;
 
+atomic_size_t clientsCount = 0;
+const size_t maxClientsCount = 3;
+
 string calculate(const string& expression)
 {
 	istringstream stream(expression);
@@ -164,10 +167,25 @@ int main()
 			return 1;
 		}
 
-		cout << "New client socket descriptor: " << client.get() << endl;
+		if (clientsCount < maxClientsCount)
+		{
+			cout << "New client socket descriptor: " << client.get() << endl;
+			++clientsCount;
 
-		std::thread t(handleClient, std::move(client));
-		t.detach();
+			std::thread t([client = std::move(client)]() mutable
+				{
+					handleClient(std::move(client));
+					--clientsCount;
+				}
+			);
+			t.detach();
+		}
+		else
+		{
+			string message("Clients limit reached\n");
+			cout << message;
+			send(client.get(), message.data(), message.size(), MSG_NOSIGNAL);
+		}
 	}
 
 	return 0;
