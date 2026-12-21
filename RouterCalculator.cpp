@@ -67,7 +67,7 @@ bool sendAll(int fd, const string& message)
 	return true;
 }
 
-void handleClient(int cFd)
+void handleClient(Socket client)
 {
 	constexpr size_t maxCommandSize = 4096;
 
@@ -77,7 +77,7 @@ void handleClient(int cFd)
 	while (true)
 	{
 		// Receive message
-		ssize_t receivedSize = recv(cFd, buff.data(), buff.size(), 0);
+		ssize_t receivedSize = recv(client.get(), buff.data(), buff.size(), 0);
 		if (receivedSize <= 0)
 		{
 			if (receivedSize == -1)
@@ -93,7 +93,7 @@ void handleClient(int cFd)
 		{
 			if (pos > maxCommandSize)
 			{
-				sendAll(cFd, "Error: command too long\n");
+				sendAll(client.get(), "Error: command too long\n");
 				return;
 			}
 
@@ -104,7 +104,7 @@ void handleClient(int cFd)
 			string response = calculate(expression) + "\n";
 
 			// Send response
-			if (!sendAll(cFd, response))
+			if (!sendAll(client.get(), response))
 			{
 				return;
 			}
@@ -112,7 +112,7 @@ void handleClient(int cFd)
 
 		if (pending.size() > maxCommandSize)
 		{
-			sendAll(cFd, "Error: command too long\n");
+			sendAll(client.get(), "Error: command too long\n");
 			return;
 		}
 	}
@@ -166,7 +166,8 @@ int main()
 
 		cout << "New client socket descriptor: " << client.get() << endl;
 
-		handleClient(client.get());
+		std::thread t(handleClient, std::move(client));
+		t.detach();
 	}
 
 	return 0;
