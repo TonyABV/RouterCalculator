@@ -5,8 +5,7 @@
 
 using namespace std;
 
-atomic_size_t clientsCount = 0;
-const size_t maxClientsCount = 3;
+const size_t maxClientsCount = 2;
 
 string calculate(const string& expression)
 {
@@ -157,6 +156,8 @@ int main()
 		return 1;
 	}
 
+	array<pair<thread, atomic_bool>, maxClientsCount> threads;
+
 	while (true)
 	{
 		// Accept connection
@@ -167,20 +168,34 @@ int main()
 			return 1;
 		}
 
-		if (clientsCount < maxClientsCount)
+		bool availableThreadFound = false;
+		for (auto& t : threads)
 		{
-			cout << "New client socket descriptor: " << client.get() << endl;
-			++clientsCount;
-
-			std::thread t([client = std::move(client)]() mutable
+			// Find unoccupied thread
+			if (!t.second)
+			{
+				if (t.first.joinable())
 				{
-					handleClient(std::move(client));
-					--clientsCount;
+					// Join the finished worker before reusing its slot
+					t.first.join();
 				}
-			);
-			t.detach();
+
+				t.second = true;
+
+				t.first = thread([&activityFlag = t.second,
+					client = std::move(client)]() mutable
+					{
+						handleClient(std::move(client));
+						activityFlag = false;
+					}
+				);
+
+				availableThreadFound = true;
+				break;
+			}
 		}
-		else
+
+		if (!availableThreadFound)
 		{
 			string message("Clients limit reached\n");
 			cout << message;
