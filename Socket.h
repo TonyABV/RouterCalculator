@@ -16,9 +16,14 @@ public:
 	Socket(const Socket&) = delete;
 	Socket& operator=(const Socket&) = delete;
 
-	Socket(Socket&& otherSocket) : fd_(otherSocket.fd_) { otherSocket.fd_ = -1; }
-	Socket& operator=(Socket&& otherSocket)
+	Socket(Socket&& otherSocket) noexcept : fd_(otherSocket.fd_) { otherSocket.fd_ = -1; }
+	Socket& operator=(Socket&& otherSocket) noexcept
 	{
+		if (this == &otherSocket) return *this;
+
+		if (fd_ != -1)
+			close(fd_);
+
 		fd_ = otherSocket.fd_;
 		otherSocket.fd_ = -1;
 		return *this;

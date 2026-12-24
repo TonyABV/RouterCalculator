@@ -6,7 +6,8 @@ add_executable(RouterCalculator
     RouterCalculator.cpp
     RouterCalculator.h
     Socket.h
-)
+    Worker.h
+    Worker.cpp)
 
 set_target_properties(RouterCalculator PROPERTIES
     CXX_STANDARD 20

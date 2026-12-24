@@ -6,122 +6,46 @@
 using namespace std;
 
 const size_t maxClientsCount = 2;
+atomic_bool running = true;
+atomic_int serverFd{ -1 };
 
-string calculate(const string& expression)
+void handleSignal(int signum)
 {
-	istringstream stream(expression);
+	int savedErrno = errno;
 
-	double a, b;
-	char op;
-	string extra;
+	running = false;
 
-	if (!(stream >> a >> op >> b) || (stream >> extra))
-		return "Error: invalid expression";
-
-	double result;
-
-	switch (op)
+	if (serverFd >= 0)
 	{
-	case '+':
-		result = a + b;
-		break;
-	case '-':
-		result = a - b;
-		break;
-	case '*':
-		result = a * b;
-		break;
-	case '/':
-		if (b == 0)
-			return "Error: division by zero";
-		result = a / b;
-		break;
-	default:
-		return "Error: unknown operator";
+		shutdown(serverFd, SHUT_RDWR);
 	}
-	return to_string(result);
+
+	errno = savedErrno;
 }
 
-bool sendAll(int fd, const string& message)
+bool registerSinalHandler()
 {
-	size_t totalSent = 0;
+	struct sigaction action {};
+	action.sa_handler = handleSignal;
+	sigemptyset(&action.sa_mask);
+	action.sa_flags = 0;
 
-	while (totalSent < message.size())
-	{
-		ssize_t sent = send(
-			fd,
-			message.data() + totalSent,
-			message.size() - totalSent,
-			MSG_NOSIGNAL
-		);
-
-		if (sent <= 0)
-		{
-			if (sent == -1)
-				perror("send");
-
-			return false;
-		}
-
-		totalSent += sent;
-	}
-
-	return true;
-}
-
-void handleClient(Socket client)
-{
-	constexpr size_t maxCommandSize = 4096;
-
-	string pending;
-	string buff(4096, '\0');
-
-	while (true)
-	{
-		// Receive message
-		ssize_t receivedSize = recv(client.get(), buff.data(), buff.size(), 0);
-		if (receivedSize <= 0)
-		{
-			if (receivedSize == -1)
-				perror("recv");
-
-			return;
-		}
-
-		pending.append(buff.data(), receivedSize);
-
-		size_t pos;
-		while ((pos = pending.find('\n')) != string::npos)
-		{
-			if (pos > maxCommandSize)
-			{
-				sendAll(client.get(), "Error: command too long\n");
-				return;
-			}
-
-			string expression = pending.substr(0, pos);
-			pending.erase(0, pos + 1);
-
-			// Calculate response
-			string response = calculate(expression) + "\n";
-
-			// Send response
-			if (!sendAll(client.get(), response))
-			{
-				return;
-			}
-		}
-
-		if (pending.size() > maxCommandSize)
-		{
-			sendAll(client.get(), "Error: command too long\n");
-			return;
-		}
-	}
+	return sigaction(SIGINT, &action, nullptr) == 0;
 }
 
 int main()
 {
+	// Check that std::atomic_bool do not use mutexis. Prevent dead lock.
+	static_assert(atomic_bool::is_always_lock_free);
+	static_assert(atomic_int::is_always_lock_free);
+
+	// Listen to SIGINT
+	if (!registerSinalHandler())
+	{
+		cerr << "Can't register SIGINT handler\n";
+		return 1;
+	}
+
 	Socket server(socket(AF_INET, SOCK_STREAM, 0));
 
 	if (server.get() == -1)
@@ -156,39 +80,34 @@ int main()
 		return 1;
 	}
 
-	array<pair<thread, atomic_bool>, maxClientsCount> threads;
+	serverFd = server.get();
 
-	while (true)
+	array<Worker, maxClientsCount> workers;
+
+	while (running)
 	{
 		// Accept connection
 		Socket client(accept(server.get(), nullptr, nullptr));
 		if (client.get() == -1)
 		{
-			perror("accept");
-			return 1;
+			if (running)
+			{
+				perror("accept");
+			}
+			break;
 		}
 
+		if (!running) break;
+
 		bool availableThreadFound = false;
-		for (auto& t : threads)
+		for (auto& worker : workers)
 		{
 			// Find unoccupied thread
-			if (!t.second)
+			if (!worker.isActive())
 			{
-				if (t.first.joinable())
-				{
-					// Join the finished worker before reusing its slot
-					t.first.join();
-				}
-
-				t.second = true;
-
-				t.first = thread([&activityFlag = t.second,
-					client = std::move(client)]() mutable
-					{
-						handleClient(std::move(client));
-						activityFlag = false;
-					}
-				);
+				// Join the finished worker before reusing its slot
+				worker.join();
+				worker.start(std::move(client));
 
 				availableThreadFound = true;
 				break;
@@ -199,9 +118,17 @@ int main()
 		{
 			string message("Clients limit reached\n");
 			cout << message;
-			send(client.get(), message.data(), message.size(), MSG_NOSIGNAL);
+			Worker::sendAll(client.get(), message);
 		}
 	}
 
+	// Stop workers
+	for (auto& worker : workers)
+	{
+		worker.stop();
+	}
+	serverFd = -1;
+
+	cout << "Server stopped successfully\n";
 	return 0;
 }
